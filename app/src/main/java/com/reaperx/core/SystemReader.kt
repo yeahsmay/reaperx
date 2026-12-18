@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import com.reaperx.config.AppConfig
 import java.io.File
+import java.net.InetAddress
 
 data class SystemStats(
     val ramTotalMb: Long,
@@ -14,7 +15,10 @@ data class SystemStats(
     val cpuUsagePct: Float,
     val batteryPct: Int,
     val batteryTempC: Float,
-    val timestampMs: Long
+    val timestampMs: Long,
+    val cpuFreqGhz: Float,
+    val refreshRateHz: Int,
+    val netDelayMs: Int
 )
 
 class SystemReader(private val context: Context) {
@@ -22,18 +26,26 @@ class SystemReader(private val context: Context) {
     private var lastIdle = 0L
     private var primed = false
     private val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+    private var lastNetCheck = 0L
+    private var cachedDelay = 18
 
     fun snapshot(): SystemStats {
         return runCatching {
             val mem = readMemInfo()
             val cpu = readCpuPercent()
+            val freq = readCpuFreqGhz()
+            val hz = readRefreshRate()
+            val net = readNetDelayCached()
             val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
             val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
             val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             val temp = (intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
-            SystemStats(mem.first, mem.second, mem.third, cpu, pct, temp, System.currentTimeMillis())
+            SystemStats(
+                mem.first, mem.second, mem.third, cpu, pct, temp, System.currentTimeMillis(),
+                freq, hz, net
+            )
         }.getOrElse {
-            SystemStats(0, 0, 0, 0f, 0, 0f, System.currentTimeMillis())
+            SystemStats(0, 0, 0, 0f, 0, 0f, System.currentTimeMillis(), 0f, 60, 0)
         }
     }
 
@@ -88,9 +100,50 @@ class SystemReader(private val context: Context) {
             if (!f.exists() || !f.canRead()) return 0f
             val tokens = f.readText().trim().split(Regex("[ \t]+"))
             val load1 = tokens.firstOrNull()?.toFloatOrNull() ?: 0f
-            val pct = (load1 / cores.toFloat()) * 100f
-            pct.coerceIn(0f, 100f)
+            ((load1 / cores.toFloat()) * 100f).coerceIn(0f, 100f)
         }.getOrDefault(0f)
+    }
+
+    private fun readCpuFreqGhz(): Float {
+        val paths = listOf(
+            "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq",
+            "/sys/devices/system/cpu/cpu4/cpufreq/scaling_cur_freq",
+            "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_cur_freq"
+        )
+        for (p in paths) {
+            runCatching {
+                val f = File(p)
+                if (f.exists() && f.canRead()) {
+                    val khz = f.readText().trim().toLongOrNull() ?: 0L
+                    if (khz > 0L) return khz / 1000000f
+                }
+            }
+        }
+        return 0f
+    }
+
+    private fun readRefreshRate(): Int {
+        return runCatching {
+            @Suppress("DEPRECATION")
+            val dm = context.resources.displayMetrics
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+            @Suppress("DEPRECATION")
+            val d = wm.defaultDisplay
+            val hz = d.refreshRate
+            if (hz > 1f) hz.toInt() else if (dm.density > 0) 60 else 60
+        }.getOrDefault(60)
+    }
+
+    private fun readNetDelayCached(): Int {
+        val now = System.currentTimeMillis()
+        if (now - lastNetCheck < 5000L) return cachedDelay
+        lastNetCheck = now
+        runCatching {
+            val t0 = System.currentTimeMillis()
+            val reachable = InetAddress.getByName("8.8.8.8").isReachable(200)
+            cachedDelay = if (reachable) (System.currentTimeMillis() - t0).toInt().coerceIn(1, 999) else 999
+        }
+        return cachedDelay
     }
 
     fun isUnderPressure(s: SystemStats): Boolean =
