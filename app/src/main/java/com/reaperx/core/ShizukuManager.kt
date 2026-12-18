@@ -8,28 +8,34 @@ class ShizukuManager {
     var permissionGranted: Boolean = false
         private set
 
+    private var listenerAttached = false
+
     fun init() {
-        Shizuku.addRequestPermissionResultListener { _, grantResult ->
-            permissionGranted = grantResult == PackageManager.PERMISSION_GRANTED
+        if (!listenerAttached) {
+            listenerAttached = true
+            Shizuku.addRequestPermissionResultListener { _, grantResult ->
+                permissionGranted = grantResult == PackageManager.PERMISSION_GRANTED
+            }
         }
         if (!Shizuku.pingBinder()) return
-        if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+        val granted = runCatching { Shizuku.checkSelfPermission() }.getOrDefault(-1)
+        if (granted == PackageManager.PERMISSION_GRANTED) {
             permissionGranted = true
         } else {
-            Shizuku.requestPermission(0)
+            runCatching { Shizuku.requestPermission(0) }
         }
     }
 
-    fun isAvailable(): Boolean = Shizuku.pingBinder() && Shizuku.getVersion() >= 6
+    fun isAvailable(): Boolean = runCatching {
+        Shizuku.pingBinder() && Shizuku.getVersion() >= 6
+    }.getOrDefault(false)
 
     fun runShell(cmd: String): Pair<Int, String> {
         if (!isAvailable()) return -1 to "no_shizuku"
-        return try {
+        return runCatching {
             val p = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start()
             val out = p.inputStream.bufferedReader().use { it.readText() }
             p.waitFor() to out
-        } catch (t: Throwable) {
-            -1 to (t.message ?: "err")
-        }
+        }.getOrElse { -1 to (it.message ?: "err") }
     }
 }

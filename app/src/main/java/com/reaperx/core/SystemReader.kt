@@ -22,23 +22,29 @@ class SystemReader(private val context: Context) {
     private var lastIdle = 0L
 
     fun snapshot(): SystemStats {
-        val mem = readMemInfo()
-        val cpu = readCpuUsage()
-        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-        val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
-        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val temp = (intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
-        return SystemStats(mem.first, mem.second, mem.third, cpu, pct, temp, System.currentTimeMillis())
+        return runCatching {
+            val mem = readMemInfo()
+            val cpu = readCpuUsage()
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val temp = (intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
+            SystemStats(mem.first, mem.second, mem.third, cpu, pct, temp, System.currentTimeMillis())
+        }.getOrElse {
+            SystemStats(0, 0, 0, 0f, 0, 0f, System.currentTimeMillis())
+        }
     }
 
     private fun readMemInfo(): Triple<Long, Long, Long> {
         val f = File("/proc/meminfo")
-        if (!f.exists()) return Triple(0, 0, 0)
+        if (!f.exists() || !f.canRead()) return Triple(0, 0, 0)
         var t = 0L
         var a = 0L
-        f.forEachLine { line ->
-            if (line.startsWith("MemTotal:")) t = line.filter { it.isDigit() }.toLongOrNull() ?: 0L
-            if (line.startsWith("MemAvailable:")) a = line.filter { it.isDigit() }.toLongOrNull() ?: 0L
+        runCatching {
+            f.forEachLine { line ->
+                if (line.startsWith("MemTotal:")) t = line.filter { it.isDigit() }.toLongOrNull() ?: 0L
+                if (line.startsWith("MemAvailable:")) a = line.filter { it.isDigit() }.toLongOrNull() ?: 0L
+            }
         }
         val tm = t / 1024
         val fm = a / 1024
@@ -47,8 +53,9 @@ class SystemReader(private val context: Context) {
 
     private fun readCpuUsage(): Float {
         val f = File("/proc/stat")
-        if (!f.exists()) return 0f
-        val first = f.readLines().firstOrNull { it.startsWith("cpu ") } ?: return 0f
+        if (!f.exists() || !f.canRead()) return 0f
+        val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
+        val first = lines.firstOrNull { it.startsWith("cpu ") } ?: return 0f
         val p = first.trim().split(Regex("[ \t]+")).drop(1).mapNotNull { it.toLongOrNull() }
         if (p.size < 4) return 0f
         val idle = p[3] + (if (p.size > 4) p[4] else 0L)

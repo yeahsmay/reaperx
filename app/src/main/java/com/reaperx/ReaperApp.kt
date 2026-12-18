@@ -10,6 +10,6 @@ class ReaperApp : Application() {
     override fun onCreate() {
         super.onCreate()
         shizuku = ShizukuManager()
-        shizuku.init()
+        runCatching { shizuku.init() }
     }
 }
