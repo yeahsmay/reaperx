@@ -10,7 +10,7 @@
         android:name=".ReaperApp"
         android:label="@string/app_name"
         android:icon="@drawable/ic_reaper"
-        android:theme="@style/Theme.ReaperX">
+        android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".ui.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

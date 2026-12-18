@@ -1,98 +1,115 @@
 package com.reaperx.ui
 
+import android.app.Activity
+import android.graphics.Color
 import android.os.Bundle
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.sp
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import com.reaperx.ReaperApp
-import com.reaperx.config.AppConfig
 import com.reaperx.core.BoostEngine
 import com.reaperx.core.GameModeController
 import com.reaperx.core.SystemReader
-import com.reaperx.core.SystemStats
 import com.reaperx.data.Prefs
-import com.reaperx.ui.screens.BoostScreen
-import com.reaperx.ui.screens.DashboardScreen
-import com.reaperx.ui.screens.GameModeScreen
-import com.reaperx.ui.screens.SettingsScreen
-import com.reaperx.ui.theme.Bg
-import com.reaperx.ui.theme.ReaperTheme
-import com.reaperx.ui.theme.Surface
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : Activity() {
+    private lateinit var reader: SystemReader
+    private lateinit var boost: BoostEngine
+    private lateinit var gm: GameModeController
+    private lateinit var prefs: Prefs
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var pollJob: Job? = null
+
+    private lateinit var tvStats: TextView
+    private lateinit var tvBoost: TextView
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as ReaperApp
-        val rd = SystemReader(this)
-        val be = BoostEngine(this, app.shizuku, rd)
-        val gm = GameModeController(this, app.shizuku)
-        val pf = Prefs(this)
-        setContent {
-            ReaperTheme {
-                ReaperRoot(rd, be, gm, pf)
+        reader = SystemReader(this)
+        boost = BoostEngine(this, app.shizuku, reader)
+        gm = GameModeController(this, app.shizuku)
+        prefs = Prefs(this)
+
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(Color.parseColor("#0A0A0C"))
+        root.setPadding(40, 60, 40, 40)
+
+        val title = TextView(this)
+        title.text = "REAPERX"
+        title.setTextColor(Color.parseColor("#FF3B30"))
+        title.textSize = 26f
+        title.gravity = Gravity.CENTER
+        root.addView(title)
+
+        tvStats = TextView(this)
+        tvStats.setTextColor(Color.WHITE)
+        tvStats.textSize = 16f
+        tvStats.setPadding(0, 30, 0, 30)
+        root.addView(tvStats)
+
+        val btnBoost = Button(this)
+        btnBoost.text = "JALANKAN BOOST"
+        btnBoost.setOnClickListener {
+            scope.launch {
+                val r = boost.execute()
+                tvBoost.text = "Freed: " + r.freedMb + " MB (" + r.durationMs + " ms)"
+            }
+        }
+        root.addView(btnBoost)
+
+        val btnHud = Button(this)
+        btnHud.text = "TOGGLE OVERLAY HUD"
+        btnHud.setOnClickListener {
+            prefs.hudEnabled = !prefs.hudEnabled
+            tvBoost.text = "HUD: " + prefs.hudEnabled
+        }
+        root.addView(btnHud)
+
+        val btnGame = Button(this)
+        btnGame.text = "TOGGLE AUTO GAME MODE"
+        btnGame.setOnClickListener {
+            prefs.gameModeAuto = !prefs.gameModeAuto
+            tvBoost.text = "Auto Game: " + prefs.gameModeAuto
+        }
+        root.addView(btnGame)
+
+        tvBoost = TextView(this)
+        tvBoost.setTextColor(Color.parseColor("#9AA0A6"))
+        tvBoost.textSize = 14f
+        tvBoost.setPadding(0, 30, 0, 0)
+        root.addView(tvBoost)
+
+        val scroll = ScrollView(this)
+        scroll.addView(root)
+        setContentView(scroll)
+
+        pollJob = scope.launch {
+            while (true) {
+                val s = reader.snapshot()
+                tvStats.text = "RAM " + s.ramFreeMb + " / " + s.ramTotalMb + " MB\nCPU " +
+                    s.cpuUsagePct.toInt() + "%\nBATERAI " + s.batteryPct + "% " + s.batteryTempC + " C"
+                if (prefs.autoBoost && reader.isUnderPressure(s)) boost.execute()
+                if (prefs.gameModeAuto && gm.hasUsageAccess()) gm.tick()
+                delay(1000L)
             }
         }
     }
-}
 
-@Composable
-private fun ReaperRoot(
-    rd: SystemReader,
-    be: BoostEngine,
-    gm: GameModeController,
-    pf: Prefs
-) {
-    var stats by remember { mutableStateOf<SystemStats?>(null) }
-    var tab by remember { mutableIntStateOf(0) }
-    var ga by remember { mutableStateOf(pf.gameModeAuto) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            val s = rd.snapshot()
-            stats = s
-            if (pf.autoBoost && rd.isUnderPressure(s)) {
-                be.execute()
-            }
-            if (ga && gm.hasUsageAccess()) {
-                gm.tick()
-            }
-            delay(AppConfig.POLL_INTERVAL_MS)
-        }
-    }
-
-    Scaffold(
-        containerColor = Bg,
-        bottomBar = {
-            NavigationBar(containerColor = Surface) {
-                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Text("D") }, label = { Text("Dash", fontSize = 10.sp) })
-                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Text("B") }, label = { Text("Boost", fontSize = 10.sp) })
-                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Text("G") }, label = { Text("Game", fontSize = 10.sp) })
-                NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Text("S") }, label = { Text("Set", fontSize = 10.sp) })
-            }
-        }
-    ) { pad ->
-        Box(Modifier.padding(pad)) {
-            when (tab) {
-                0 -> DashboardScreen(stats)
-                1 -> BoostScreen(be)
-                2 -> GameModeScreen(gm, ga) { ga = it; pf.gameModeAuto = it }
-                3 -> SettingsScreen(pf)
-            }
-        }
+    override fun onDestroy() {
+        pollJob?.cancel()
+        scope.cancel()
+        super.onDestroy()
     }
 }
