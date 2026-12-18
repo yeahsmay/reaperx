@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private lateinit var boost: BoostEngine
     private lateinit var gm: GameModeController
     private lateinit var prefs: Prefs
+    private lateinit var shizuku: ShizukuManager
     private lateinit var tvStats: TextView
     private lateinit var tvInfo: TextView
     private lateinit var ramBar: ProgressBar
@@ -51,7 +52,7 @@ class MainActivity : Activity() {
             }
         }
         val app = application as? ReaperApp
-        val shizuku = app?.shizuku ?: ShizukuManager()
+        shizuku = app?.shizuku ?: ShizukuManager()
         reader = SystemReader(this)
         prefs = Prefs(this)
         boost = BoostEngine(this, shizuku, reader)
@@ -102,9 +103,15 @@ class MainActivity : Activity() {
 
         addBtn("JALANKAN BOOST", "#FF3B30") {
             scope.launch {
-                val r = boost.execute()
-                tvInfo.text = "Freed: " + r.freedMb + " MB (" + r.durationMs + " ms)\n" +
-                    r.commands.joinToString(" | ")
+                val r = boost.execute(false)
+                tvInfo.text = "Freed: " + r.freedMb + " MB (" + r.durationMs + " ms)"
+            }
+        }
+
+        addBtn("GAME MODE BOOST (AGGRESSIVE)", "#8E24AA") {
+            scope.launch {
+                val r = boost.execute(true)
+                tvInfo.text = "Aggressive: " + r.freedMb + " MB, " + r.commands.size + " cmd"
             }
         }
 
@@ -148,10 +155,12 @@ class MainActivity : Activity() {
                     val s = reader.snapshot()
                     val pct = if (s.ramTotalMb > 0) (s.ramUsedMb * 100 / s.ramTotalMb).toInt() else 0
                     ramBar.progress = pct
+                    val sz = if (shizuku.isAvailable() && shizuku.permissionGranted) "AKTIF" else "OFF"
                     tvStats.text = "RAM " + s.ramFreeMb + " / " + s.ramTotalMb + " MB (" + pct + "%)\n" +
                         "CPU " + s.cpuUsagePct.toInt() + "%\n" +
-                        "BATERAI " + s.batteryPct + "% " + s.batteryTempC + " C"
-                    if (prefs.autoBoost && reader.isUnderPressure(s)) boost.execute()
+                        "BATERAI " + s.batteryPct + "% " + s.batteryTempC + " C\n" +
+                        "SHIZUKU: " + sz
+                    if (prefs.autoBoost && reader.isUnderPressure(s)) boost.execute(false)
                     if (prefs.gameModeAuto && gm.hasUsageAccess()) gm.tick()
                 }
                 delay(1000L)

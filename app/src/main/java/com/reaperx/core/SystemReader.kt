@@ -20,6 +20,7 @@ data class SystemStats(
 class SystemReader(private val context: Context) {
     private var lastTotal = 0L
     private var lastIdle = 0L
+    private var primed = false
 
     fun snapshot(): SystemStats {
         return runCatching {
@@ -51,19 +52,37 @@ class SystemReader(private val context: Context) {
         return Triple(tm, (tm - fm).coerceAtLeast(0), fm)
     }
 
-    private fun readCpuUsage(): Float {
+    private fun readCpuSample(): Pair<Long, Long>? {
         val f = File("/proc/stat")
-        if (!f.exists() || !f.canRead()) return 0f
+        if (!f.exists() || !f.canRead()) return null
         val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
-        val first = lines.firstOrNull { it.startsWith("cpu ") } ?: return 0f
+        val first = lines.firstOrNull { it.startsWith("cpu ") } ?: return null
         val p = first.trim().split(Regex("[ \t]+")).drop(1).mapNotNull { it.toLongOrNull() }
-        if (p.size < 4) return 0f
+        if (p.size < 4) return null
         val idle = p[3] + (if (p.size > 4) p[4] else 0L)
-        val tot = p.sum()
-        val dt = tot - lastTotal
-        val di = idle - lastIdle
-        lastTotal = tot
-        lastIdle = idle
+        val total = p.sum()
+        return total to idle
+    }
+
+    private fun readCpuUsage(): Float {
+        val sample = readCpuSample() ?: return 0f
+        if (!primed) {
+            lastTotal = sample.first
+            lastIdle = sample.second
+            primed = true
+            runCatching { Thread.sleep(120) }
+            val second = readCpuSample() ?: return 0f
+            val dt = second.first - lastTotal
+            val di = second.second - lastIdle
+            lastTotal = second.first
+            lastIdle = second.second
+            if (dt <= 0) return 0f
+            return ((dt - di).toFloat() / dt.toFloat() * 100f).coerceIn(0f, 100f)
+        }
+        val dt = sample.first - lastTotal
+        val di = sample.second - lastIdle
+        lastTotal = sample.first
+        lastIdle = sample.second
         if (dt <= 0) return 0f
         return ((dt - di).toFloat() / dt.toFloat() * 100f).coerceIn(0f, 100f)
     }

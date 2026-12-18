@@ -11,6 +11,7 @@ import android.graphics.PixelFormat
 import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -27,6 +28,7 @@ import kotlinx.coroutines.launch
 class HudService : Service() {
     private lateinit var wm: WindowManager
     private var view: LinearLayout? = null
+    private var params: WindowManager.LayoutParams? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var reader: SystemReader
 
@@ -48,6 +50,7 @@ class HudService : Service() {
             stopSelf()
             return
         }
+
         val root = LinearLayout(this)
         root.setBackgroundColor(Color.parseColor("#CC0A0A0C"))
         root.setPadding(24, 12, 24, 12)
@@ -62,15 +65,19 @@ class HudService : Service() {
         p.x = 24
         p.y = 120
         view = root
+        params = p
+        attachDrag(root, p)
         wm.addView(root, p)
 
         scope.launch {
             while (true) {
                 runCatching {
                     val s = reader.snapshot()
+                    val inGame = isGameForeground()
+                    val tag = if (inGame) "[GAME] " else ""
                     val tv = TextView(this@HudService)
-                    tv.text = "RAM " + s.ramFreeMb + "MB  CPU " + s.cpuUsagePct.toInt() + "%  " + s.batteryTempC + "C"
-                    tv.setTextColor(Color.WHITE)
+                    tv.text = tag + "RAM " + s.ramFreeMb + "MB  CPU " + s.cpuUsagePct.toInt() + "%  " + s.batteryTempC + "C"
+                    tv.setTextColor(if (inGame) Color.parseColor("#FF3B30") else Color.WHITE)
                     tv.textSize = 12f
                     view?.removeAllViews()
                     view?.addView(tv)
@@ -78,6 +85,37 @@ class HudService : Service() {
                 delay(AppConfig.HUD_UPDATE_MS)
             }
         }
+    }
+
+    private fun attachDrag(root: LinearLayout, p: WindowManager.LayoutParams) {
+        var dx = 0
+        var dy = 0
+        root.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    dx = e.rawX.toInt() - p.x
+                    dy = e.rawY.toInt() - p.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    p.x = e.rawX.toInt() - dx
+                    p.y = e.rawY.toInt() - dy
+                    runCatching { wm.updateViewLayout(root, p) }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun isGameForeground(): Boolean {
+        return runCatching {
+            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as android.app.usage.UsageStatsManager
+            val end = System.currentTimeMillis()
+            val pkg = usm.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_DAILY, end - 10000, end)
+                ?.maxByOrNull { it.lastTimeUsed }?.packageName
+            pkg in AppConfig.MONITORED_GAME_PACKAGES
+        }.getOrDefault(false)
     }
 
     override fun onDestroy() {
