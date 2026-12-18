@@ -43,34 +43,37 @@ class HudService : Service() {
             .setSmallIcon(R.drawable.ic_reaper)
             .setOngoing(true)
             .build())
-        if (Settings.canDrawOverlays(this)) {
-            val root = LinearLayout(this)
-            root.setBackgroundColor(Color.parseColor("#CC0A0A0C"))
-            root.setPadding(24, 12, 24, 12)
-            val p = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                PixelFormat.TRANSLUCENT
-            )
-            p.gravity = Gravity.TOP or Gravity.START
-            p.x = 24
-            p.y = 120
-            view = root
-            wm.addView(root, p)
+
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
         }
+        val root = LinearLayout(this)
+        root.setBackgroundColor(Color.parseColor("#CC0A0A0C"))
+        root.setPadding(24, 12, 24, 12)
+        val p = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        )
+        p.gravity = Gravity.TOP or Gravity.START
+        p.x = 24
+        p.y = 120
+        view = root
+        wm.addView(root, p)
+
         scope.launch {
             while (true) {
-                val s = reader.snapshot()
-                val root = view
-                if (root != null) {
-                    root.removeAllViews()
+                runCatching {
+                    val s = reader.snapshot()
                     val tv = TextView(this@HudService)
                     tv.text = "RAM " + s.ramFreeMb + "MB  CPU " + s.cpuUsagePct.toInt() + "%  " + s.batteryTempC + "C"
                     tv.setTextColor(Color.WHITE)
                     tv.textSize = 12f
-                    root.addView(tv)
+                    view?.removeAllViews()
+                    view?.addView(tv)
                 }
                 delay(AppConfig.HUD_UPDATE_MS)
             }
@@ -79,7 +82,7 @@ class HudService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        view?.let { wm.removeView(it) }
+        runCatching { view?.let { wm.removeView(it) } }
         super.onDestroy()
     }
 }
