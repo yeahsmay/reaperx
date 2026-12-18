@@ -119,7 +119,7 @@ class MainActivity : Activity() {
             if (!Settings.canDrawOverlays(this)) {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:" + packageName)))
-                tvInfo.text = "Izin overlay dibuka, tekan lagi setelah allow."
+                tvInfo.text = "Izin overlay dibuka."
                 return@addBtn
             }
             if (prefs.hudEnabled) {
@@ -137,6 +137,30 @@ class MainActivity : Activity() {
         addBtn("TOGGLE AUTO GAME MODE", "#2A2D34") {
             prefs.gameModeAuto = !prefs.gameModeAuto
             tvInfo.text = "Auto Game: " + prefs.gameModeAuto
+        }
+
+        addBtn("IZIN USAGE ACCESS", "#1E88E5") {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            tvInfo.text = "Aktifkan ReaperX di Usage Access lalu kembali."
+        }
+
+        addBtn("IZIN OVERLAY", "#1E88E5") {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + packageName)))
+            tvInfo.text = "Aktifkan Display over other apps lalu kembali."
+        }
+
+        addBtn("IZIN SHIZUKU", "#1E88E5") {
+            runCatching {
+                if (!shizuku.isAvailable()) {
+                    startActivity(packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api"))
+                } else {
+                    val cls = Class.forName("rikka.shizuku.Shizuku")
+                    val m = cls.getMethod("requestPermission", Int::class.javaPrimitiveType)
+                    m.invoke(null, 0)
+                }
+            }
+            tvInfo.text = "Shizuku: cek notifikasi izin."
         }
 
         tvInfo = TextView(this)

@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -16,6 +17,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.reaperx.R
+import com.reaperx.ReaperApp
 import com.reaperx.config.AppConfig
 import com.reaperx.core.SystemReader
 import kotlinx.coroutines.CoroutineScope
@@ -76,7 +78,7 @@ class HudService : Service() {
                     val inGame = isGameForeground()
                     val tag = if (inGame) "[GAME] " else ""
                     val tv = TextView(this@HudService)
-                    tv.text = tag + "RAM " + s.ramFreeMb + "MB  CPU " + s.cpuUsagePct.toInt() + "%  " + s.batteryTempC + "C"
+                    tv.text = tag + "RAM " + s.ramFreeMb + "MB CPU " + s.cpuUsagePct.toInt() + "% " + s.batteryTempC + "C"
                     tv.setTextColor(if (inGame) Color.parseColor("#FF3B30") else Color.WHITE)
                     tv.textSize = 12f
                     view?.removeAllViews()
@@ -109,10 +111,16 @@ class HudService : Service() {
     }
 
     private fun isGameForeground(): Boolean {
+        val app = application as? ReaperApp
+        val sz = app?.shizuku
+        if (sz != null && sz.isAvailable() && sz.permissionGranted) {
+            val out = runCatching { sz.runShell("dumpsys activity activities | grep mResumedActivity").second }.getOrDefault("")
+            if (AppConfig.MONITORED_GAME_PACKAGES.any { out.contains(it) }) return true
+        }
         return runCatching {
-            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as android.app.usage.UsageStatsManager
+            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
             val end = System.currentTimeMillis()
-            val pkg = usm.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_DAILY, end - 10000, end)
+            val pkg = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, end - 10000, end)
                 ?.maxByOrNull { it.lastTimeUsed }?.packageName
             pkg in AppConfig.MONITORED_GAME_PACKAGES
         }.getOrDefault(false)

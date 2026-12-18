@@ -21,11 +21,12 @@ class SystemReader(private val context: Context) {
     private var lastTotal = 0L
     private var lastIdle = 0L
     private var primed = false
+    private val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
 
     fun snapshot(): SystemStats {
         return runCatching {
             val mem = readMemInfo()
-            val cpu = readCpuUsage()
+            val cpu = readCpuPercent()
             val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
             val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
             val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -52,39 +53,44 @@ class SystemReader(private val context: Context) {
         return Triple(tm, (tm - fm).coerceAtLeast(0), fm)
     }
 
-    private fun readCpuSample(): Pair<Long, Long>? {
-        val f = File("/proc/stat")
-        if (!f.exists() || !f.canRead()) return null
-        val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
-        val first = lines.firstOrNull { it.startsWith("cpu ") } ?: return null
-        val p = first.trim().split(Regex("[ \t]+")).drop(1).mapNotNull { it.toLongOrNull() }
-        if (p.size < 4) return null
-        val idle = p[3] + (if (p.size > 4) p[4] else 0L)
-        val total = p.sum()
-        return total to idle
+    private fun readCpuPercent(): Float {
+        val viaDelta = readCpuDelta()
+        if (viaDelta > 0f) return viaDelta
+        return readLoadAvgPercent()
     }
 
-    private fun readCpuUsage(): Float {
-        val sample = readCpuSample() ?: return 0f
+    private fun readCpuDelta(): Float {
+        val f = File("/proc/stat")
+        if (!f.exists() || !f.canRead()) return 0f
+        val lines = runCatching { f.readLines() }.getOrDefault(emptyList())
+        val first = lines.firstOrNull { it.startsWith("cpu ") } ?: return 0f
+        val p = first.trim().split(Regex("[ \t]+")).drop(1).mapNotNull { it.toLongOrNull() }
+        if (p.size < 4) return 0f
+        val idle = p[3] + (if (p.size > 4) p[4] else 0L)
+        val total = p.sum()
         if (!primed) {
-            lastTotal = sample.first
-            lastIdle = sample.second
+            lastTotal = total
+            lastIdle = idle
             primed = true
-            runCatching { Thread.sleep(120) }
-            val second = readCpuSample() ?: return 0f
-            val dt = second.first - lastTotal
-            val di = second.second - lastIdle
-            lastTotal = second.first
-            lastIdle = second.second
-            if (dt <= 0) return 0f
-            return ((dt - di).toFloat() / dt.toFloat() * 100f).coerceIn(0f, 100f)
+            return 0f
         }
-        val dt = sample.first - lastTotal
-        val di = sample.second - lastIdle
-        lastTotal = sample.first
-        lastIdle = sample.second
+        val dt = total - lastTotal
+        val di = idle - lastIdle
+        lastTotal = total
+        lastIdle = idle
         if (dt <= 0) return 0f
         return ((dt - di).toFloat() / dt.toFloat() * 100f).coerceIn(0f, 100f)
+    }
+
+    private fun readLoadAvgPercent(): Float {
+        return runCatching {
+            val f = File("/proc/loadavg")
+            if (!f.exists() || !f.canRead()) return 0f
+            val tokens = f.readText().trim().split(Regex("[ \t]+"))
+            val load1 = tokens.firstOrNull()?.toFloatOrNull() ?: 0f
+            val pct = (load1 / cores.toFloat()) * 100f
+            pct.coerceIn(0f, 100f)
+        }.getOrDefault(0f)
     }
 
     fun isUnderPressure(s: SystemStats): Boolean =
