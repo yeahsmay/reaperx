@@ -49,7 +49,7 @@ class SystemReader(private val context: Context) {
         val f = File("/proc/stat")
         if (!f.exists()) return 0f
         val first = f.readLines().firstOrNull { it.startsWith("cpu ") } ?: return 0f
-        val p = first.split(Regex("\s+")).drop(1).mapNotNull { it.toLongOrNull() }
+        val p = first.trim().split(Regex("[ \t]+")).drop(1).mapNotNull { it.toLongOrNull() }
         if (p.size < 4) return 0f
         val idle = p[3] + (if (p.size > 4) p[4] else 0L)
         val tot = p.sum()

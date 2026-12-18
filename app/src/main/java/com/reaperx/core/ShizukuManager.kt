@@ -2,8 +2,6 @@ package com.reaperx.core
 
 import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
-import java.io.BufferedReader
-import java.io.InputStreamReader
 
 class ShizukuManager {
     @Volatile
@@ -14,7 +12,7 @@ class ShizukuManager {
         Shizuku.addRequestPermissionResultListener { _, grantResult ->
             permissionGranted = grantResult == PackageManager.PERMISSION_GRANTED
         }
-        if (Shizuku.isRemote() || !Shizuku.pingBinder()) return
+        if (!Shizuku.pingBinder()) return
         if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
             permissionGranted = true
         } else {
@@ -27,8 +25,8 @@ class ShizukuManager {
     fun runShell(cmd: String): Pair<Int, String> {
         if (!isAvailable()) return -1 to "no_shizuku"
         return try {
-            val p = Shizuku.newProcess(arrayOf("sh", "-c", cmd), null, null)
-            val out = BufferedReader(InputStreamReader(p.inputStream)).readText()
+            val p = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().use { it.readText() }
             p.waitFor() to out
         } catch (t: Throwable) {
             -1 to (t.message ?: "err")
