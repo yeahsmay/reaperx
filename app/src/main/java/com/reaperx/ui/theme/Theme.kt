@@ -1,4 +1,15 @@
 package com.reaperx.ui.theme
-import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-@Composable fun ReaperTheme(c: @Composable () -> Unit) { MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Surface, onBackground = TextPrimary, onSurface = TextPrimary), content = c) }
+private val scheme = darkColorScheme(
+    primary = Accent,
+    background = Bg,
+    surface = Surface,
+    onBackground = TextPrimary,
+    onSurface = TextPrimary
+)
+@Composable
+fun ReaperTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = scheme, typography = ReaperTypography, content = content)
+}
